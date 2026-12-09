@@ -94,7 +94,8 @@ export async function renderProject({ dir, out, scale, only, parallel, qp, codec
   // A small pool of headless Chrome processes shared across parts, opening a fresh tab per part instead of
   // cold-starting Chrome for every scene and transition. A Chrome that hits an error or abort is closed, not reused.
   // Each part gets a server of its own, so the files it served are that part's and no other part's: parts render
-  // up to 3 at a time, and a shared server could not tell which part loaded what.
+  // up to 3 at a time, and a shared server could not tell which part loaded what. renderVideo starts and closes
+  // that server itself, so renderPart does not own one.
   let closingChromes = Promise.resolve();
   const idleChromes = [], allChromes = new Set();
   const takeChrome = async () => {
@@ -108,19 +109,18 @@ export async function renderProject({ dir, out, scale, only, parallel, qp, codec
     return Promise.all(list.map(c => c.close()));
   };
   const renderPart = async (opts, jobSignal) => {
-    const server = await startServer({ root: dir }), chrome = await takeChrome();
+    const chrome = await takeChrome();
     const onAbort = () => { allChromes.delete(chrome); void chrome.close(); };
     jobSignal.addEventListener('abort', onAbort, { once: true });
     let ok = false;
     try {
-      const res = await renderVideo({ ...opts, server, browser: chrome, signal: jobSignal });
+      const res = await renderVideo({ ...opts, browser: chrome, signal: jobSignal });
       ok = true;
       return res;
     } finally {
       jobSignal.removeEventListener('abort', onAbort);
       if (ok && !jobSignal.aborted && allChromes.has(chrome)) idleChromes.push(chrome);
       else { allChromes.delete(chrome); await chrome.close(); }
-      await server.close();
     }
   };
   try {
